@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/BistaiPaperTrading.Api/BistaiPaperTrading.Api.csproj" />
+    <Project Path="src/BistaiPaperTrading.Application/BistaiPaperTrading.Application.csproj" />
+    <Project Path="src/BistaiPaperTrading.Domain/BistaiPaperTrading.Domain.csproj" />
+    <Project Path="src/BistaiPaperTrading.Infrastructure/BistaiPaperTrading.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/BistaiPaperTrading.IntegrationTests/BistaiPaperTrading.IntegrationTests.csproj" />
+  </Folder>
+</Solution>
