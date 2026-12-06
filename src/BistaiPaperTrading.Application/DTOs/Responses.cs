@@ -1,0 +1,64 @@
+namespace BistaiPaperTrading.Application.DTOs;
+
+public sealed record AccountResponse(
+    Guid Id,
+    string OwnerName,
+    string Currency,
+    decimal CashBalance,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset UpdatedAt,
+    IReadOnlyList<PositionDto> Positions
+);
+
+public sealed record PositionDto(
+    string Symbol,
+    decimal Quantity,
+    decimal AverageCost,
+    DateTimeOffset UpdatedAt
+);
+
+public sealed record DepositResponse(
+    Guid TransactionId,
+    Guid AccountId,
+    decimal Amount,
+    string Currency,
+    decimal NewCashBalance,
+    DateTimeOffset CreatedAt
+);
+
+public sealed record OrderResponse(
+    Guid TransactionId,
+    Guid AccountId,
+    string Side,
+    string Symbol,
+    decimal Quantity,
+    decimal PricePerShare,
+    decimal TotalAmount,
+    string Currency,
+    decimal NewCashBalance,
+    decimal NewPositionQuantity,
+    DateTimeOffset ExecutedAt
+);
+
+public sealed record LedgerTransactionDto(
+    Guid Id,
+    string Type,
+    string Currency,
+    string? Symbol,
+    decimal? Quantity,
+    decimal? PricePerShare,
+    decimal TotalAmount,
+    string Description,
+    string? IdempotencyKey,
+    DateTimeOffset CreatedAt,
+    IReadOnlyList<LedgerEntryDto> Entries
+);
+
+public sealed record LedgerEntryDto(
+    Guid Id,
+    Guid AccountId,
+    string Direction,
+    decimal Amount,
+    string Currency,
+    DateTimeOffset CreatedAt
+);

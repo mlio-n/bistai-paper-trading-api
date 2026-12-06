@@ -1,0 +1,6 @@
+@BistaiPaperTrading.Api_HostAddress = http://localhost:5245
+
+GET {{BistaiPaperTrading.Api_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
