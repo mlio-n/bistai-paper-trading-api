@@ -1,5 +1,7 @@
 # BISTAI Paper Trading & Double-Entry Ledger API
 
+[![CI](https://github.com/mlio-n/bistai-paper-trading-api/actions/workflows/ci.yml/badge.svg)](https://github.com/mlio-n/bistai-paper-trading-api/actions/workflows/ci.yml)
+
 A standalone .NET 10 microservice for the **BISTAI** ecosystem providing virtual `TRY` paper trading (e.g., `THYAO`, `ASELS`) backed by an immutable double-entry ledger, ACID concurrency guards, and idempotent mutating endpoints.
 
 ## Architecture Highlights
@@ -22,6 +24,11 @@ Client (BISTAI Android)
   └─► GET  /api/accounts/{id}/ledger      ──► Immutable ledger transactions & double-entry lines
 ```
 
+## Health Checks
+
+- `GET /health` — Liveness probe returning `200 OK` (`{"status":"Healthy","checks":[]}`) when the API process is responsive.
+- `GET /health/ready` — Readiness probe verifying PostgreSQL connectivity (`SELECT 1`) and returning `200 OK` when ready or `503 Service Unavailable` if the database is unreachable.
+
 ## One-Click Demo (Windows)
 
 Double-click [`start-demo.bat`](start-demo.bat) (or run `.\start-demo.bat` in PowerShell/CMD) to launch the demo automatically:
@@ -41,7 +48,7 @@ Double-click [`start-demo.bat`](start-demo.bat) (or run `.\start-demo.bat` in Po
    ```bash
    docker compose up --build
    ```
-3. Open Swagger UI at `http://localhost:8080/swagger` or check health at `http://localhost:8080/health`.
+3. Open Swagger UI at `http://localhost:8080/swagger`, check liveness at `http://localhost:8080/health`, or check PostgreSQL readiness at `http://localhost:8080/health/ready`.
 
 ## Local Development & Migrations
 
