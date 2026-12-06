@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using BistaiPaperTrading.Application.DTOs;
 using BistaiPaperTrading.Domain.Enums;
 using BistaiPaperTrading.Infrastructure.Persistence;
@@ -209,6 +210,30 @@ public sealed class PaperTradingIntegrationTests(IntegrationTestWebAppFactory fa
         // Reuse the same Idempotency-Key with different quantity
         var conflictResp = await SendBuyAsync(account.Id, "THYAO", 10m, 100m, idemKey);
         Assert.Equal(HttpStatusCode.Conflict, conflictResp.StatusCode);
+    }
+
+    [Fact]
+    public async Task Health_LivenessEndpoint_ShouldReturn200Healthy()
+    {
+        var response = await _client.GetAsync("/health");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("Healthy", json.RootElement.GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task Health_ReadinessEndpoint_ShouldReturn200Healthy_WhenPostgresReachable()
+    {
+        var response = await _client.GetAsync("/health/ready");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("Healthy", json.RootElement.GetProperty("status").GetString());
+
+        var checks = json.RootElement.GetProperty("checks").EnumerateArray().ToList();
+        var pgCheck = Assert.Single(checks, c => c.GetProperty("name").GetString() == "postgresql");
+        Assert.Equal("Healthy", pgCheck.GetProperty("status").GetString());
     }
 
     private Task<HttpResponseMessage> SendBuyAsync(
