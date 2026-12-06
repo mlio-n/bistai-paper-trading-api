@@ -22,6 +22,15 @@ Client (BISTAI Android)
   └─► GET  /api/accounts/{id}/ledger      ──► Immutable ledger transactions & double-entry lines
 ```
 
+## One-Click Demo (Windows)
+
+Double-click [`start-demo.bat`](start-demo.bat) (or run `.\start-demo.bat` in PowerShell/CMD) to launch the demo automatically:
+
+1. Verifies that Docker Desktop is running.
+2. Starts the PostgreSQL container (`docker compose up -d postgres`) and waits until it is healthy.
+3. Applies pending EF Core migrations (`dotnet ef database update`, falling back to `Database__AutoMigrate=true` if `dotnet-ef` is not installed).
+4. Starts the API (`http://localhost:5245`) and opens Swagger UI (`http://localhost:5245/swagger`) in your default browser.
+
 ## Quick Start (Docker Compose)
 
 1. Copy `.env.example` to `.env` if you want to customize ports or credentials:
