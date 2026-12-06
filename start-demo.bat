@@ -3,7 +3,7 @@ setlocal enabledelayedexpansion
 cd /d "%~dp0"
 
 set "API_URL=http://localhost:5245"
-set "HEALTH_URL=%API_URL%/health"
+set "HEALTH_URL=%API_URL%/health/ready"
 set "SWAGGER_URL=%API_URL%/swagger"
 
 echo [1/4] Checking Docker daemon...
