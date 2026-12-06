@@ -1,7 +1,7 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 
-COPY BistaiPaperTrading.sln ./
+COPY BistaiPaperTrading.slnx ./
 COPY src/BistaiPaperTrading.Domain/BistaiPaperTrading.Domain.csproj src/BistaiPaperTrading.Domain/
 COPY src/BistaiPaperTrading.Application/BistaiPaperTrading.Application.csproj src/BistaiPaperTrading.Application/
 COPY src/BistaiPaperTrading.Infrastructure/BistaiPaperTrading.Infrastructure.csproj src/BistaiPaperTrading.Infrastructure/
