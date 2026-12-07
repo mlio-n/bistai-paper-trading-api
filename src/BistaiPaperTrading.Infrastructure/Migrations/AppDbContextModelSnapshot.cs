@@ -160,6 +160,11 @@ namespace BistaiPaperTrading.Infrastructure.Migrations
                         .HasColumnType("numeric(18,4)")
                         .HasColumnName("quantity");
 
+                    b.Property<decimal?>("RealizedPnl")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)")
+                        .HasColumnName("realized_pnl");
+
                     b.Property<string>("Symbol")
                         .HasMaxLength(12)
                         .HasColumnType("character varying(12)")
@@ -201,6 +206,13 @@ namespace BistaiPaperTrading.Infrastructure.Migrations
                         .HasPrecision(18, 4)
                         .HasColumnType("numeric(18,4)")
                         .HasColumnName("quantity");
+
+                    b.Property<decimal>("RealizedPnl")
+                        .ValueGeneratedOnAdd()
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)")
+                        .HasDefaultValue(0m)
+                        .HasColumnName("realized_pnl");
 
                     b.Property<uint>("RowVersion")
                         .IsConcurrencyToken()
@@ -255,6 +267,12 @@ namespace BistaiPaperTrading.Infrastructure.Migrations
                         .HasColumnType("character varying(3)")
                         .HasColumnName("currency");
 
+                    b.Property<string>("OwnerId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("owner_id");
+
                     b.Property<string>("OwnerName")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -273,6 +291,8 @@ namespace BistaiPaperTrading.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("OwnerId");
+
                     b.ToTable("trading_accounts", null, t =>
                         {
                             t.HasCheckConstraint("ck_trading_accounts_user_non_negative_balance", "account_type <> 1 OR cash_balance >= 0");
@@ -286,6 +306,7 @@ namespace BistaiPaperTrading.Infrastructure.Migrations
                             CashBalance = 0m,
                             CreatedAt = new DateTimeOffset(new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                             Currency = "TRY",
+                            OwnerId = "SYSTEM",
                             OwnerName = "SYSTEM_CLEARING",
                             RowVersion = 0u,
                             UpdatedAt = new DateTimeOffset(new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0))
