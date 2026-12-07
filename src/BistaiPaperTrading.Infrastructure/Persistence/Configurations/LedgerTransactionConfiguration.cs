@@ -19,6 +19,7 @@ public sealed class LedgerTransactionConfiguration : IEntityTypeConfiguration<Le
         builder.Property(t => t.Quantity).HasColumnName("quantity").HasPrecision(18, 4);
         builder.Property(t => t.PricePerShare).HasColumnName("price_per_share").HasPrecision(18, 4);
         builder.Property(t => t.TotalAmount).HasColumnName("total_amount").HasPrecision(18, 4).IsRequired();
+        builder.Property(t => t.RealizedPnl).HasColumnName("realized_pnl").HasPrecision(18, 4);
         builder.Property(t => t.Description).HasColumnName("description").HasMaxLength(250).IsRequired();
         builder.Property(t => t.IdempotencyKey).HasColumnName("idempotency_key").HasMaxLength(128);
         builder.Property(t => t.CreatedAt).HasColumnName("created_at").IsRequired();

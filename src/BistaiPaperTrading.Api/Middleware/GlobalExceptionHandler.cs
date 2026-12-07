@@ -15,6 +15,7 @@ public sealed class GlobalExceptionHandler(ILogger<GlobalExceptionHandler> logge
         var (statusCode, title, detail) = exception switch
         {
             AccountNotFoundException ex => (StatusCodes.Status404NotFound, "Account Not Found", ex.Message),
+            AccountAccessDeniedException ex => (StatusCodes.Status403Forbidden, "Forbidden", ex.Message),
             InsufficientFundsException ex => (StatusCodes.Status422UnprocessableEntity, "Insufficient Funds", ex.Message),
             InsufficientSharesException ex => (StatusCodes.Status422UnprocessableEntity, "Insufficient Shares", ex.Message),
             IdempotencyConflictException ex => (StatusCodes.Status409Conflict, "Idempotency Conflict", ex.Message),

@@ -6,6 +6,7 @@ namespace BistaiPaperTrading.Domain.Entities;
 public sealed class TradingAccount
 {
     public Guid Id { get; set; }
+    public string OwnerId { get; set; } = string.Empty;
     public string OwnerName { get; set; } = string.Empty;
     public AccountType AccountType { get; set; } = AccountType.User;
     public string Currency { get; set; } = SystemConstants.Currency;

@@ -19,6 +19,7 @@ public sealed class PositionConfiguration : IEntityTypeConfiguration<Position>
         builder.Property(p => p.Symbol).HasColumnName("symbol").HasMaxLength(12).IsRequired();
         builder.Property(p => p.Quantity).HasColumnName("quantity").HasPrecision(18, 4).IsRequired();
         builder.Property(p => p.AverageCost).HasColumnName("average_cost").HasPrecision(18, 4).IsRequired();
+        builder.Property(p => p.RealizedPnl).HasColumnName("realized_pnl").HasPrecision(18, 4).HasDefaultValue(0m).IsRequired();
         builder.Property(p => p.UpdatedAt).HasColumnName("updated_at").IsRequired();
         builder.Property(p => p.RowVersion).IsRowVersion();
 

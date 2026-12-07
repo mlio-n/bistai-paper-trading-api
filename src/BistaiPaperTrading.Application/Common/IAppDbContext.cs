@@ -26,9 +26,16 @@ public interface IAppDbContext
     Task<int> AdjustCashUncheckedAsync(Guid accountId, decimal delta, DateTimeOffset now, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Atomically debits share quantity from a position only if quantity >= requested quantity.
+    /// Atomically debits share quantity from a position only if quantity >= requested quantity,
+    /// accumulating realized P&amp;L and returning the realized P&amp;L for the sale (or null if insufficient shares).
     /// </summary>
-    Task<int> TryDebitPositionAsync(Guid accountId, string symbol, decimal quantity, DateTimeOffset now, CancellationToken cancellationToken = default);
+    Task<decimal?> TryDebitPositionAndRecordPnlAsync(
+        Guid accountId,
+        string symbol,
+        decimal quantity,
+        decimal pricePerShare,
+        DateTimeOffset now,
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Atomically inserts or updates a position on buy using PostgreSQL ON CONFLICT DO UPDATE.

@@ -1,7 +1,10 @@
+using System.Data;
+using System.Data.Common;
 using BistaiPaperTrading.Application.Common;
 using BistaiPaperTrading.Domain.Entities;
 using BistaiPaperTrading.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace BistaiPaperTrading.Infrastructure.Persistence;
 
@@ -49,21 +52,46 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             """, cancellationToken);
     }
 
-    public Task<int> TryDebitPositionAsync(
+    public async Task<decimal?> TryDebitPositionAndRecordPnlAsync(
         Guid accountId,
         string symbol,
         decimal quantity,
+        decimal pricePerShare,
         DateTimeOffset now,
         CancellationToken cancellationToken = default)
     {
-        return Database.ExecuteSqlInterpolatedAsync($"""
+        var connection = Database.GetDbConnection();
+        if (connection.State != ConnectionState.Open)
+        {
+            await connection.OpenAsync(cancellationToken);
+        }
+
+        await using var command = connection.CreateCommand();
+        command.Transaction = Database.CurrentTransaction?.GetDbTransaction();
+        command.CommandText = """
             UPDATE positions
-            SET quantity = quantity - {quantity},
-                updated_at = {now}
-            WHERE account_id = {accountId}
-              AND symbol = {symbol}
-              AND quantity >= {quantity}
-            """, cancellationToken);
+            SET quantity = quantity - @quantity,
+                realized_pnl = realized_pnl + ROUND((@price - average_cost) * @quantity, 4),
+                updated_at = @now
+            WHERE account_id = @accountId
+              AND symbol = @symbol
+              AND quantity >= @quantity
+            RETURNING ROUND((@price - average_cost) * @quantity, 4)
+            """;
+
+        AddParam(command, "@accountId", accountId);
+        AddParam(command, "@symbol", symbol);
+        AddParam(command, "@quantity", quantity);
+        AddParam(command, "@price", pricePerShare);
+        AddParam(command, "@now", now);
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (await reader.ReadAsync(cancellationToken))
+        {
+            return reader.GetDecimal(0);
+        }
+
+        return null;
     }
 
     public Task UpsertPositionBuyAsync(
@@ -76,8 +104,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     {
         var newId = Guid.NewGuid();
         return Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO positions (id, account_id, symbol, quantity, average_cost, updated_at)
-            VALUES ({newId}, {accountId}, {symbol}, {quantity}, {pricePerShare}, {now})
+            INSERT INTO positions (id, account_id, symbol, quantity, average_cost, realized_pnl, updated_at)
+            VALUES ({newId}, {accountId}, {symbol}, {quantity}, {pricePerShare}, 0, {now})
             ON CONFLICT (account_id, symbol) DO UPDATE
             SET average_cost = ROUND(
                     ((positions.quantity * positions.average_cost) + (EXCLUDED.quantity * EXCLUDED.average_cost))
@@ -87,5 +115,13 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
                 quantity = positions.quantity + EXCLUDED.quantity,
                 updated_at = EXCLUDED.updated_at
             """, cancellationToken);
+    }
+
+    private static void AddParam(DbCommand command, string name, object value)
+    {
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = name;
+        parameter.Value = value;
+        command.Parameters.Add(parameter);
     }
 }

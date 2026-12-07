@@ -19,6 +19,7 @@ public sealed class TradingAccountConfiguration : IEntityTypeConfiguration<Tradi
 
         builder.HasKey(a => a.Id);
         builder.Property(a => a.Id).HasColumnName("id");
+        builder.Property(a => a.OwnerId).HasColumnName("owner_id").HasMaxLength(64).IsRequired();
         builder.Property(a => a.OwnerName).HasColumnName("owner_name").HasMaxLength(100).IsRequired();
         builder.Property(a => a.AccountType).HasColumnName("account_type").HasConversion<int>().IsRequired();
         builder.Property(a => a.Currency).HasColumnName("currency").HasMaxLength(3).IsRequired();
@@ -27,9 +28,12 @@ public sealed class TradingAccountConfiguration : IEntityTypeConfiguration<Tradi
         builder.Property(a => a.UpdatedAt).HasColumnName("updated_at").IsRequired();
         builder.Property(a => a.RowVersion).IsRowVersion();
 
+        builder.HasIndex(a => a.OwnerId);
+
         builder.HasData(new TradingAccount
         {
             Id = SystemConstants.SystemClearingAccountId,
+            OwnerId = SystemConstants.SystemClearingOwnerId,
             OwnerName = SystemConstants.SystemClearingOwnerName,
             AccountType = AccountType.SystemClearing,
             Currency = SystemConstants.Currency,

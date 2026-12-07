@@ -45,3 +45,13 @@ public sealed record SellOrderRequest(
     [Range(typeof(decimal), "0.0001", "100000000", ParseLimitsInInvariantCulture = true)]
     decimal PricePerShare
 );
+
+public sealed class LedgerQueryParameters
+{
+    public int Page { get; set; } = 1;
+    public int PageSize { get; set; } = 20;
+    public string? Type { get; set; }
+    public string? Symbol { get; set; }
+    public DateTimeOffset? From { get; set; }
+    public DateTimeOffset? To { get; set; }
+}

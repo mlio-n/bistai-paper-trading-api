@@ -1,10 +1,15 @@
+using BistaiPaperTrading.Api.Security;
 using BistaiPaperTrading.Application.DTOs;
 using BistaiPaperTrading.Application.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace BistaiPaperTrading.Api.Controllers;
 
 [ApiController]
+[Authorize]
+[EnableRateLimiting("orders")]
 [Route("api/orders")]
 public sealed class OrdersController(TradingService tradingService) : ControllerBase
 {
@@ -14,6 +19,8 @@ public sealed class OrdersController(TradingService tradingService) : Controller
     [HttpPost("buy")]
     [ProducesResponseType(typeof(OrderResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
@@ -22,7 +29,7 @@ public sealed class OrdersController(TradingService tradingService) : Controller
         [FromBody] BuyOrderRequest request,
         CancellationToken cancellationToken)
     {
-        var result = await tradingService.BuyAsync(request, idempotencyKey, cancellationToken);
+        var result = await tradingService.BuyAsync(request, User.GetOwnerId(), idempotencyKey, cancellationToken);
         return Ok(result);
     }
 
@@ -32,6 +39,8 @@ public sealed class OrdersController(TradingService tradingService) : Controller
     [HttpPost("sell")]
     [ProducesResponseType(typeof(OrderResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
@@ -40,7 +49,7 @@ public sealed class OrdersController(TradingService tradingService) : Controller
         [FromBody] SellOrderRequest request,
         CancellationToken cancellationToken)
     {
-        var result = await tradingService.SellAsync(request, idempotencyKey, cancellationToken);
+        var result = await tradingService.SellAsync(request, User.GetOwnerId(), idempotencyKey, cancellationToken);
         return Ok(result);
     }
 }

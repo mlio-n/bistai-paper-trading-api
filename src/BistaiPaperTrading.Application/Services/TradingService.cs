@@ -12,6 +12,7 @@ public sealed class TradingService(IAppDbContext db, IdempotencyExecutor idempot
 {
     public async Task<OrderResponse> BuyAsync(
         BuyOrderRequest request,
+        string ownerId,
         string? idempotencyKey,
         CancellationToken cancellationToken = default)
     {
@@ -24,6 +25,8 @@ public sealed class TradingService(IAppDbContext db, IdempotencyExecutor idempot
         {
             throw new DomainValidationException("Order quantity, price, and total amount must be greater than zero.");
         }
+
+        await EnsureOwnershipAsync(request.AccountId, ownerId, cancellationToken);
 
         return await idempotency.ExecuteAsync(
             request.AccountId,
@@ -100,6 +103,7 @@ public sealed class TradingService(IAppDbContext db, IdempotencyExecutor idempot
                     SystemConstants.Currency,
                     newCashBalance,
                     newPositionQty,
+                    RealizedPnl: null,
                     now);
             },
             cancellationToken);
@@ -107,6 +111,7 @@ public sealed class TradingService(IAppDbContext db, IdempotencyExecutor idempot
 
     public async Task<OrderResponse> SellAsync(
         SellOrderRequest request,
+        string ownerId,
         string? idempotencyKey,
         CancellationToken cancellationToken = default)
     {
@@ -120,6 +125,8 @@ public sealed class TradingService(IAppDbContext db, IdempotencyExecutor idempot
             throw new DomainValidationException("Order quantity, price, and total amount must be greater than zero.");
         }
 
+        await EnsureOwnershipAsync(request.AccountId, ownerId, cancellationToken);
+
         return await idempotency.ExecuteAsync(
             request.AccountId,
             operation: "SELL",
@@ -127,24 +134,16 @@ public sealed class TradingService(IAppDbContext db, IdempotencyExecutor idempot
             request,
             async now =>
             {
-                var accountExists = await db.TradingAccounts
-                    .AsNoTracking()
-                    .AnyAsync(a => a.Id == request.AccountId && a.AccountType == AccountType.User, cancellationToken);
-
-                if (!accountExists)
-                {
-                    throw new AccountNotFoundException(request.AccountId);
-                }
-
-                // Atomic conditional share debit: fails with 0 rows if quantity < requested quantity.
-                var debitedRows = await db.TryDebitPositionAsync(
+                // Atomic conditional share debit + realized P&L calculation: returns null if quantity < requested quantity.
+                var realizedPnl = await db.TryDebitPositionAndRecordPnlAsync(
                     request.AccountId,
                     symbol,
                     quantity,
+                    pricePerShare,
                     now,
                     cancellationToken);
 
-                if (debitedRows == 0)
+                if (!realizedPnl.HasValue)
                 {
                     var availableQty = await db.Positions
                         .AsNoTracking()
@@ -172,6 +171,7 @@ public sealed class TradingService(IAppDbContext db, IdempotencyExecutor idempot
                     symbol: symbol,
                     quantity: quantity,
                     pricePerShare: pricePerShare,
+                    realizedPnl: realizedPnl.Value,
                     idempotencyKey: idempotencyKey!.Trim(),
                     createdAt: now);
 
@@ -198,9 +198,25 @@ public sealed class TradingService(IAppDbContext db, IdempotencyExecutor idempot
                     SystemConstants.Currency,
                     newCashBalance,
                     newPositionQty,
+                    realizedPnl.Value,
                     now);
             },
             cancellationToken);
+    }
+
+    private async Task EnsureOwnershipAsync(Guid accountId, string ownerId, CancellationToken cancellationToken)
+    {
+        var accountOwner = await db.TradingAccounts
+            .AsNoTracking()
+            .Where(a => a.Id == accountId && a.AccountType == AccountType.User)
+            .Select(a => a.OwnerId)
+            .FirstOrDefaultAsync(cancellationToken)
+            ?? throw new AccountNotFoundException(accountId);
+
+        if (!string.Equals(accountOwner, ownerId, StringComparison.Ordinal))
+        {
+            throw new AccountAccessDeniedException(accountId);
+        }
     }
 
     private static string NormalizeSymbol(string symbol) => symbol.Trim().ToUpperInvariant();

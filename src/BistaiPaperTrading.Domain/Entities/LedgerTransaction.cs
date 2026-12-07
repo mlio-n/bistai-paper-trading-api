@@ -14,6 +14,7 @@ public sealed class LedgerTransaction
     public decimal? Quantity { get; set; }
     public decimal? PricePerShare { get; set; }
     public decimal TotalAmount { get; set; }
+    public decimal? RealizedPnl { get; set; }
     public string Description { get; set; } = string.Empty;
     public string? IdempotencyKey { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
@@ -30,6 +31,7 @@ public sealed class LedgerTransaction
         string? symbol = null,
         decimal? quantity = null,
         decimal? pricePerShare = null,
+        decimal? realizedPnl = null,
         string? idempotencyKey = null,
         DateTimeOffset? createdAt = null)
     {
@@ -56,6 +58,7 @@ public sealed class LedgerTransaction
             Quantity = quantity,
             PricePerShare = pricePerShare,
             TotalAmount = totalAmount,
+            RealizedPnl = realizedPnl,
             Description = description,
             IdempotencyKey = idempotencyKey,
             CreatedAt = now

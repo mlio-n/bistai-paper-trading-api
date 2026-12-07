@@ -7,6 +7,9 @@ public sealed class DomainValidationException(string message) : DomainException(
 public sealed class AccountNotFoundException(Guid accountId)
     : DomainException($"Trading account '{accountId}' was not found.");
 
+public sealed class AccountAccessDeniedException(Guid accountId)
+    : DomainException($"Access to trading account '{accountId}' is forbidden.");
+
 public sealed class InsufficientFundsException(Guid accountId, decimal required, decimal available)
     : DomainException($"Insufficient TRY balance in account '{accountId}'. Required: {required:F4}, Available: {available:F4}.");
 

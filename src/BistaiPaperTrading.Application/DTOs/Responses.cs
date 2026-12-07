@@ -14,6 +14,7 @@ public sealed record PositionDto(
     string Symbol,
     decimal Quantity,
     decimal AverageCost,
+    decimal RealizedPnl,
     DateTimeOffset UpdatedAt
 );
 
@@ -37,6 +38,7 @@ public sealed record OrderResponse(
     string Currency,
     decimal NewCashBalance,
     decimal NewPositionQuantity,
+    decimal? RealizedPnl,
     DateTimeOffset ExecutedAt
 );
 
@@ -48,6 +50,7 @@ public sealed record LedgerTransactionDto(
     decimal? Quantity,
     decimal? PricePerShare,
     decimal TotalAmount,
+    decimal? RealizedPnl,
     string Description,
     string? IdempotencyKey,
     DateTimeOffset CreatedAt,
@@ -61,4 +64,41 @@ public sealed record LedgerEntryDto(
     decimal Amount,
     string Currency,
     DateTimeOffset CreatedAt
+);
+
+public sealed record PagedResponse<T>(
+    IReadOnlyList<T> Items,
+    int Page,
+    int PageSize,
+    int TotalCount,
+    int TotalPages,
+    bool HasNextPage,
+    bool HasPreviousPage
+);
+
+public sealed record PortfolioPositionDto(
+    string Symbol,
+    decimal Quantity,
+    decimal AverageCost,
+    decimal MarketPrice,
+    string PriceSource,
+    decimal CostBasis,
+    decimal MarketValue,
+    decimal UnrealizedPnl,
+    decimal UnrealizedPnlPercent,
+    decimal RealizedPnl
+);
+
+public sealed record PortfolioSummaryResponse(
+    Guid AccountId,
+    string OwnerName,
+    string Currency,
+    decimal CashBalance,
+    decimal TotalInvestedCost,
+    decimal TotalMarketValue,
+    decimal TotalEquity,
+    decimal TotalRealizedPnl,
+    decimal TotalUnrealizedPnl,
+    decimal TotalUnrealizedPnlPercent,
+    IReadOnlyList<PortfolioPositionDto> Positions
 );

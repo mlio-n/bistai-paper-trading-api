@@ -1,11 +1,18 @@
+using System.Security.Claims;
 using System.Text.Json;
+using System.Threading.RateLimiting;
 using BistaiPaperTrading.Api.Health;
 using BistaiPaperTrading.Api.Middleware;
+using BistaiPaperTrading.Api.Security;
 using BistaiPaperTrading.Infrastructure;
 using BistaiPaperTrading.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Options;
+using Microsoft.OpenApi;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -18,6 +25,73 @@ builder.Services.AddSwaggerGen(options =>
         Title = "BISTAI Paper Trading & Double-Entry Ledger API",
         Version = "v1",
         Description = "Standalone virtual TRY paper trading and double-entry ledger microservice for the BISTAI ecosystem."
+    });
+
+    options.AddSecurityDefinition(ApiKeyAuthenticationHandler.SchemeName, new OpenApiSecurityScheme
+    {
+        Type = SecuritySchemeType.ApiKey,
+        In = ParameterLocation.Header,
+        Name = ApiKeyAuthenticationHandler.HeaderName,
+        Description = "API key for account authentication (e.g., dev-bistai-trader-key)."
+    });
+
+    options.AddSecurityRequirement(document => new OpenApiSecurityRequirement
+    {
+        [new OpenApiSecuritySchemeReference(ApiKeyAuthenticationHandler.SchemeName, document)] = []
+    });
+});
+
+builder.Services.Configure<ApiKeySecurityOptions>(
+    builder.Configuration.GetSection(ApiKeySecurityOptions.SectionName));
+
+builder.Services.AddAuthentication(ApiKeyAuthenticationHandler.SchemeName)
+    .AddScheme<AuthenticationSchemeOptions, ApiKeyAuthenticationHandler>(
+        ApiKeyAuthenticationHandler.SchemeName, _ => { });
+builder.Services.AddAuthorization();
+
+builder.Services.Configure<RateLimitingSettings>(
+    builder.Configuration.GetSection(RateLimitingSettings.SectionName));
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
+    options.OnRejected = async (context, cancellationToken) =>
+    {
+        context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
+        {
+            context.HttpContext.Response.Headers.RetryAfter =
+                Math.Ceiling(retryAfter.TotalSeconds).ToString();
+        }
+
+        var problemDetails = new ProblemDetails
+        {
+            Status = StatusCodes.Status429TooManyRequests,
+            Title = "Too Many Requests",
+            Detail = "Rate limit exceeded. Please retry later.",
+            Instance = context.HttpContext.Request.Path
+        };
+
+        await context.HttpContext.Response.WriteAsJsonAsync(problemDetails, cancellationToken);
+    };
+
+    options.AddPolicy("api", httpContext =>
+    {
+        var settings = httpContext.RequestServices
+            .GetRequiredService<IOptionsMonitor<RateLimitingSettings>>()
+            .CurrentValue;
+        return CreateFixedWindowPartition(
+            httpContext, settings.Enabled, settings.PermitLimit, settings.WindowSeconds);
+    });
+
+    options.AddPolicy("orders", httpContext =>
+    {
+        var settings = httpContext.RequestServices
+            .GetRequiredService<IOptionsMonitor<RateLimitingSettings>>()
+            .CurrentValue;
+        return CreateFixedWindowPartition(
+            httpContext, settings.Enabled, settings.OrderPermitLimit, settings.WindowSeconds);
     });
 });
 
@@ -44,19 +118,49 @@ if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Swagger
     app.UseSwaggerUI();
 }
 
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseRateLimiter();
+
 app.MapControllers();
 app.MapHealthChecks("/health", new HealthCheckOptions
 {
     Predicate = _ => false,
     ResponseWriter = WriteHealthResponse
-});
+}).AllowAnonymous();
 app.MapHealthChecks("/health/ready", new HealthCheckOptions
 {
     Predicate = check => check.Tags.Contains("ready"),
     ResponseWriter = WriteHealthResponse
-});
+}).AllowAnonymous();
 
 app.Run();
+
+static RateLimitPartition<string> CreateFixedWindowPartition(
+    HttpContext httpContext,
+    bool enabled,
+    int permitLimit,
+    int windowSeconds)
+{
+    if (!enabled)
+    {
+        return RateLimitPartition.GetNoLimiter("disabled");
+    }
+
+    var partitionKey = httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier)
+        ?? httpContext.Connection.RemoteIpAddress?.ToString()
+        ?? "anonymous";
+
+    return RateLimitPartition.GetFixedWindowLimiter(
+        partitionKey,
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = Math.Max(1, permitLimit),
+            Window = TimeSpan.FromSeconds(Math.Max(1, windowSeconds)),
+            QueueLimit = 0,
+            AutoReplenishment = true
+        });
+}
 
 static Task WriteHealthResponse(HttpContext context, HealthReport report)
 {

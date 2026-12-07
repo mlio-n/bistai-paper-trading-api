@@ -1,4 +1,5 @@
 using System.Data;
+using System.Globalization;
 using BistaiPaperTrading.Application.Common;
 using BistaiPaperTrading.Application.DTOs;
 using BistaiPaperTrading.Domain.Constants;
@@ -13,6 +14,7 @@ public sealed class AccountService(IAppDbContext db, IdempotencyExecutor idempot
 {
     public async Task<AccountResponse> CreateAccountAsync(
         CreateAccountRequest request,
+        string ownerId,
         CancellationToken cancellationToken = default)
     {
         var initialBalance = decimal.Round(request.InitialBalance, 4, MidpointRounding.AwayFromZero);
@@ -25,6 +27,7 @@ public sealed class AccountService(IAppDbContext db, IdempotencyExecutor idempot
         var account = new TradingAccount
         {
             Id = Guid.NewGuid(),
+            OwnerId = ownerId,
             OwnerName = request.OwnerName.Trim(),
             AccountType = AccountType.User,
             Currency = SystemConstants.Currency,
@@ -79,6 +82,7 @@ public sealed class AccountService(IAppDbContext db, IdempotencyExecutor idempot
 
     public async Task<DepositResponse> DepositAsync(
         Guid accountId,
+        string ownerId,
         DepositRequest request,
         string? idempotencyKey,
         CancellationToken cancellationToken = default)
@@ -88,6 +92,8 @@ public sealed class AccountService(IAppDbContext db, IdempotencyExecutor idempot
         {
             throw new DomainValidationException("Deposit amount must be greater than zero.");
         }
+
+        await EnsureOwnershipAsync(accountId, ownerId, cancellationToken);
 
         return await idempotency.ExecuteAsync(
             accountId,
@@ -140,21 +146,23 @@ public sealed class AccountService(IAppDbContext db, IdempotencyExecutor idempot
 
     public async Task<AccountResponse> GetAccountAsync(
         Guid accountId,
+        string ownerId,
         CancellationToken cancellationToken = default)
     {
         var account = await db.TradingAccounts
             .AsNoTracking()
             .Include(a => a.Positions.Where(p => p.Quantity > 0))
-            .FirstOrDefaultAsync(a => a.Id == accountId && a.AccountType == AccountType.User, cancellationToken);
+            .FirstOrDefaultAsync(a => a.Id == accountId && a.AccountType == AccountType.User, cancellationToken)
+            ?? throw new AccountNotFoundException(accountId);
 
-        if (account is null)
+        if (!string.Equals(account.OwnerId, ownerId, StringComparison.Ordinal))
         {
-            throw new AccountNotFoundException(accountId);
+            throw new AccountAccessDeniedException(accountId);
         }
 
         var positions = account.Positions
             .OrderBy(p => p.Symbol)
-            .Select(p => new PositionDto(p.Symbol, p.Quantity, p.AverageCost, p.UpdatedAt))
+            .Select(p => new PositionDto(p.Symbol, p.Quantity, p.AverageCost, p.RealizedPnl, p.UpdatedAt))
             .ToList();
 
         return new AccountResponse(
@@ -167,27 +175,149 @@ public sealed class AccountService(IAppDbContext db, IdempotencyExecutor idempot
             positions);
     }
 
-    public async Task<IReadOnlyList<LedgerTransactionDto>> GetLedgerAsync(
+    public async Task<PortfolioSummaryResponse> GetPortfolioAsync(
         Guid accountId,
+        string ownerId,
+        string? pricesQuery,
         CancellationToken cancellationToken = default)
     {
-        var exists = await db.TradingAccounts
-            .AsNoTracking()
-            .AnyAsync(a => a.Id == accountId && a.AccountType == AccountType.User, cancellationToken);
+        var priceOverrides = ParsePriceOverrides(pricesQuery);
 
-        if (!exists)
+        var account = await db.TradingAccounts
+            .AsNoTracking()
+            .Include(a => a.Positions)
+            .FirstOrDefaultAsync(a => a.Id == accountId && a.AccountType == AccountType.User, cancellationToken)
+            ?? throw new AccountNotFoundException(accountId);
+
+        if (!string.Equals(account.OwnerId, ownerId, StringComparison.Ordinal))
         {
-            throw new AccountNotFoundException(accountId);
+            throw new AccountAccessDeniedException(accountId);
         }
 
-        var transactions = await db.LedgerTransactions
+        var totalRealizedPnl = account.Positions.Sum(p => p.RealizedPnl);
+
+        var openPositions = account.Positions
+            .Where(p => p.Quantity > 0)
+            .OrderBy(p => p.Symbol)
+            .Select(p =>
+            {
+                var hasOverride = priceOverrides.TryGetValue(p.Symbol, out var providedPrice);
+                var marketPrice = hasOverride ? providedPrice : p.AverageCost;
+                var priceSource = hasOverride ? "Provided" : "AverageCost";
+                var costBasis = decimal.Round(p.Quantity * p.AverageCost, 4, MidpointRounding.AwayFromZero);
+                var marketValue = decimal.Round(p.Quantity * marketPrice, 4, MidpointRounding.AwayFromZero);
+                var unrealizedPnl = marketValue - costBasis;
+                var unrealizedPnlPercent = costBasis > 0m
+                    ? decimal.Round((unrealizedPnl / costBasis) * 100m, 4, MidpointRounding.AwayFromZero)
+                    : 0m;
+
+                return new PortfolioPositionDto(
+                    p.Symbol,
+                    p.Quantity,
+                    p.AverageCost,
+                    marketPrice,
+                    priceSource,
+                    costBasis,
+                    marketValue,
+                    unrealizedPnl,
+                    unrealizedPnlPercent,
+                    p.RealizedPnl);
+            })
+            .ToList();
+
+        var totalInvestedCost = openPositions.Sum(p => p.CostBasis);
+        var totalMarketValue = openPositions.Sum(p => p.MarketValue);
+        var totalEquity = account.CashBalance + totalMarketValue;
+        var totalUnrealizedPnl = totalMarketValue - totalInvestedCost;
+        var totalUnrealizedPnlPercent = totalInvestedCost > 0m
+            ? decimal.Round((totalUnrealizedPnl / totalInvestedCost) * 100m, 4, MidpointRounding.AwayFromZero)
+            : 0m;
+
+        return new PortfolioSummaryResponse(
+            account.Id,
+            account.OwnerName,
+            account.Currency,
+            account.CashBalance,
+            totalInvestedCost,
+            totalMarketValue,
+            totalEquity,
+            totalRealizedPnl,
+            totalUnrealizedPnl,
+            totalUnrealizedPnlPercent,
+            openPositions);
+    }
+
+    public async Task<PagedResponse<LedgerTransactionDto>> GetLedgerAsync(
+        Guid accountId,
+        string ownerId,
+        LedgerQueryParameters query,
+        CancellationToken cancellationToken = default)
+    {
+        if (query.Page < 1)
+        {
+            throw new DomainValidationException("Page must be greater than or equal to 1.");
+        }
+
+        if (query.PageSize is < 1 or > 100)
+        {
+            throw new DomainValidationException("PageSize must be between 1 and 100.");
+        }
+
+        if (query.From.HasValue && query.To.HasValue && query.From > query.To)
+        {
+            throw new DomainValidationException("'from' date cannot be later than 'to' date.");
+        }
+
+        TransactionType? parsedType = null;
+        if (!string.IsNullOrWhiteSpace(query.Type))
+        {
+            if (!Enum.TryParse<TransactionType>(query.Type.Trim(), ignoreCase: true, out var typeValue))
+            {
+                throw new DomainValidationException(
+                    $"Invalid transaction type '{query.Type}'. Allowed values: Deposit, Buy, Sell.");
+            }
+
+            parsedType = typeValue;
+        }
+
+        await EnsureOwnershipAsync(accountId, ownerId, cancellationToken);
+
+        var filterable = db.LedgerTransactions
             .AsNoTracking()
-            .Where(t => t.PrimaryAccountId == accountId)
+            .Where(t => t.PrimaryAccountId == accountId);
+
+        if (parsedType.HasValue)
+        {
+            filterable = filterable.Where(t => t.Type == parsedType.Value);
+        }
+
+        if (!string.IsNullOrWhiteSpace(query.Symbol))
+        {
+            var normalizedSymbol = query.Symbol.Trim().ToUpperInvariant();
+            filterable = filterable.Where(t => t.Symbol == normalizedSymbol);
+        }
+
+        if (query.From.HasValue)
+        {
+            filterable = filterable.Where(t => t.CreatedAt >= query.From.Value);
+        }
+
+        if (query.To.HasValue)
+        {
+            filterable = filterable.Where(t => t.CreatedAt <= query.To.Value);
+        }
+
+        var totalCount = await filterable.CountAsync(cancellationToken);
+
+        var transactions = await filterable
             .Include(t => t.Entries)
             .OrderByDescending(t => t.CreatedAt)
+            .ThenByDescending(t => t.Id)
+            .Skip((query.Page - 1) * query.PageSize)
+            .Take(query.PageSize)
             .ToListAsync(cancellationToken);
 
-        return transactions.Select(t => new LedgerTransactionDto(
+        var items = transactions.Select(t => new LedgerTransactionDto(
             t.Id,
             t.Type.ToString(),
             t.Currency,
@@ -195,6 +325,7 @@ public sealed class AccountService(IAppDbContext db, IdempotencyExecutor idempot
             t.Quantity,
             t.PricePerShare,
             t.TotalAmount,
+            t.RealizedPnl,
             t.Description,
             t.IdempotencyKey,
             t.CreatedAt,
@@ -209,5 +340,61 @@ public sealed class AccountService(IAppDbContext db, IdempotencyExecutor idempot
                     e.CreatedAt))
                 .ToList()))
             .ToList();
+
+        var totalPages = totalCount == 0 ? 0 : (int)Math.Ceiling(totalCount / (double)query.PageSize);
+
+        return new PagedResponse<LedgerTransactionDto>(
+            items,
+            query.Page,
+            query.PageSize,
+            totalCount,
+            totalPages,
+            HasNextPage: query.Page < totalPages,
+            HasPreviousPage: query.Page > 1 && totalPages > 0);
+    }
+
+    private async Task EnsureOwnershipAsync(Guid accountId, string ownerId, CancellationToken cancellationToken)
+    {
+        var accountOwner = await db.TradingAccounts
+            .AsNoTracking()
+            .Where(a => a.Id == accountId && a.AccountType == AccountType.User)
+            .Select(a => a.OwnerId)
+            .FirstOrDefaultAsync(cancellationToken)
+            ?? throw new AccountNotFoundException(accountId);
+
+        if (!string.Equals(accountOwner, ownerId, StringComparison.Ordinal))
+        {
+            throw new AccountAccessDeniedException(accountId);
+        }
+    }
+
+    private static Dictionary<string, decimal> ParsePriceOverrides(string? pricesQuery)
+    {
+        var result = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(pricesQuery))
+        {
+            return result;
+        }
+
+        var pairs = pricesQuery.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (var pair in pairs)
+        {
+            var parts = pair.Split(':', StringSplitOptions.TrimEntries);
+            if (parts.Length != 2 || string.IsNullOrWhiteSpace(parts[0]))
+            {
+                throw new DomainValidationException(
+                    $"Invalid prices format '{pair}'. Expected comma-separated 'SYMBOL:PRICE' pairs (e.g., THYAO:275.50,ASELS:92.00).");
+            }
+
+            if (!decimal.TryParse(parts[1], NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedPrice) || parsedPrice <= 0m)
+            {
+                throw new DomainValidationException(
+                    $"Invalid market price '{parts[1]}' for symbol '{parts[0]}'. Price must be greater than zero.");
+            }
+
+            result[parts[0].ToUpperInvariant()] = decimal.Round(parsedPrice, 4, MidpointRounding.AwayFromZero);
+        }
+
+        return result;
     }
 }

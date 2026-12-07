@@ -7,6 +7,7 @@ public sealed class Position
     public string Symbol { get; set; } = string.Empty;
     public decimal Quantity { get; set; }
     public decimal AverageCost { get; set; }
+    public decimal RealizedPnl { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 
     /// <summary>
