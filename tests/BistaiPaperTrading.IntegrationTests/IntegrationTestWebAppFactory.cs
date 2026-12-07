@@ -9,9 +9,19 @@ namespace BistaiPaperTrading.IntegrationTests;
 
 public sealed class IntegrationTestWebAppFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
+    public const string PrimaryApiKey = "dev-bistai-trader-key";
+    public const string SecondaryApiKey = "dev-bistai-trader2-key";
+
     public string ConnectionString { get; } =
         Environment.GetEnvironmentVariable("TEST_DB_CONNECTION")
         ?? "Host=localhost;Port=5432;Database=bistai_paper_trading;Username=postgres;Password=postgres";
+
+    public HttpClient CreateAuthenticatedClient(string apiKey = PrimaryApiKey)
+    {
+        var client = CreateClient();
+        client.DefaultRequestHeaders.Add("X-Api-Key", apiKey);
+        return client;
+    }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -21,7 +31,8 @@ public sealed class IntegrationTestWebAppFactory : WebApplicationFactory<Program
             config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["ConnectionStrings:DefaultConnection"] = ConnectionString,
-                ["Database:AutoMigrate"] = "false"
+                ["Database:AutoMigrate"] = "false",
+                ["RateLimiting:Enabled"] = "false"
             });
         });
     }
