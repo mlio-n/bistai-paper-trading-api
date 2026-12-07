@@ -10,19 +10,38 @@ A standalone .NET 10 microservice for the **BISTAI** ecosystem providing virtual
 - **Balanced Double-Entry Ledger:** Every monetary amount uses `decimal` mapped to PostgreSQL `numeric(18,4)`. Each deposit, buy, and sell creates an immutable `LedgerTransaction` header and balanced `LedgerEntries` (debits equal credits in `TRY`) against a seeded `SYSTEM_CLEARING` counterparty account (`00000000-0000-0000-0000-000000000001`).
 - **Concurrency & ACID Safety:** Mutating operations run inside PostgreSQL `READ COMMITTED` transactions using atomic conditional SQL updates (`WHERE cash_balance >= @amount` / `WHERE quantity >= @qty`), `INSERT ... ON CONFLICT DO UPDATE` position upserts, database `CHECK` constraints, and `xmin` optimistic concurrency tokens.
 - **Idempotency:** `POST /api/accounts/{accountId}/deposit`, `POST /api/orders/buy`, and `POST /api/orders/sell` require an `Idempotency-Key` header. Keys are scoped by `(account_id, operation, key)` with a SHA-256 request payload hash stored in the same transaction. Identical retries return the stored response; payload mismatches return `409 Conflict`.
+- **Portfolio P&L & Ledger Filtering:** Realized P&L is computed atomically on sell orders (`(sell_price - average_cost) * qty`), while `GET /api/accounts/{id}/portfolio` calculates mark-to-market unrealized P&L and total equity. `GET /api/accounts/{id}/ledger` supports pagination and filtering by `type`, `symbol`, `from`, and `to`.
+- **API Key Auth, Ownership Isolation & Rate Limiting:** All `/api/*` endpoints require an `X-Api-Key` header mapped to an `OwnerId`, enforce per-owner account isolation (`403 Forbidden`), and apply fixed-window rate limiting (`429 Too Many Requests`).
 
 ## Data Flow Overview
 
 ```
-Client (BISTAI Android)
+Client (BISTAI Android)  [Header: X-Api-Key]
   │
   ├─► POST /api/accounts                  ──► Creates User TradingAccount (+ initial Deposit ledger tx)
   ├─► POST /api/accounts/{id}/deposit     ──► Idempotent TRY credit (Debit SYSTEM_CLEARING, Credit User)
   ├─► POST /api/orders/buy                ──► Idempotent atomic cash debit + position upsert + balanced ledger tx
-  ├─► POST /api/orders/sell               ──► Idempotent atomic share debit + cash credit + balanced ledger tx
+  ├─► POST /api/orders/sell               ──► Idempotent atomic share debit + realized P&L + cash credit + ledger tx
   ├─► GET  /api/accounts/{id}             ──► Current TRY cash balance + active stock positions
-  └─► GET  /api/accounts/{id}/ledger      ──► Immutable ledger transactions & double-entry lines
+  ├─► GET  /api/accounts/{id}/portfolio   ──► Portfolio equity, realized P&L & mark-to-market unrealized P&L
+  └─► GET  /api/accounts/{id}/ledger      ──► Paginated & filtered immutable ledger transactions
 ```
+
+## Authentication, Ownership & Rate Limiting
+
+- **API Keys (`X-Api-Key`):** Configure keys under `Security:ApiKeys` in `appsettings.json` or environment variables. Default development keys:
+  - `dev-bistai-trader-key` (`OwnerId: trader-1`)
+  - `dev-bistai-trader2-key` (`OwnerId: trader-2`)
+- **Ownership Isolation:** Accounts are bound to the caller's `OwnerId`. Accessing or trading on another owner's account returns `403 Forbidden`.
+- **Rate Limiting:** Fixed-window rate limits partitioned by `OwnerId` (`60 req/min` for `/api/accounts`, `30 req/min` for `/api/orders` by default; configurable via `RateLimiting:*`). Exceeded requests return `429 Too Many Requests` (`ProblemDetails`) with a `Retry-After` header.
+
+## Portfolio P&L & Ledger Querying
+
+- **Portfolio Summary:** `GET /api/accounts/{accountId}/portfolio?prices=THYAO:275.50,ASELS:92.00`
+  - Optional `prices` query supplies mark-to-market prices (`PriceSource: "Provided"`). Symbols without an override fall back to `AverageCost` (`PriceSource: "AverageCost"`).
+  - Returns `cashBalance`, `totalInvestedCost`, `totalMarketValue`, `totalEquity`, `totalRealizedPnl` (including closed positions), `totalUnrealizedPnl`, and `totalUnrealizedPnlPercent`.
+- **Ledger Pagination & Filters:** `GET /api/accounts/{accountId}/ledger?page=1&pageSize=20&type=Buy&symbol=THYAO&from=2026-01-01T00:00:00Z&to=2026-12-31T23:59:59Z`
+  - `page` (>= 1, default `1`), `pageSize` (`1..100`, default `20`), `type` (`Deposit` | `Buy` | `Sell`), `symbol`, `from`, `to`.
 
 ## Health Checks
 
