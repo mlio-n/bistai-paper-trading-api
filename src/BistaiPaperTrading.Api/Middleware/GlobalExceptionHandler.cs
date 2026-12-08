@@ -15,10 +15,12 @@ public sealed class GlobalExceptionHandler(ILogger<GlobalExceptionHandler> logge
         var (statusCode, title, detail) = exception switch
         {
             AccountNotFoundException ex => (StatusCodes.Status404NotFound, "Account Not Found", ex.Message),
+            LimitOrderNotFoundException ex => (StatusCodes.Status404NotFound, "Limit Order Not Found", ex.Message),
             AccountAccessDeniedException ex => (StatusCodes.Status403Forbidden, "Forbidden", ex.Message),
             InsufficientFundsException ex => (StatusCodes.Status422UnprocessableEntity, "Insufficient Funds", ex.Message),
             InsufficientSharesException ex => (StatusCodes.Status422UnprocessableEntity, "Insufficient Shares", ex.Message),
             IdempotencyConflictException ex => (StatusCodes.Status409Conflict, "Idempotency Conflict", ex.Message),
+            InvalidOrderStateException ex => (StatusCodes.Status409Conflict, "Invalid Order State", ex.Message),
             MissingIdempotencyKeyException ex => (StatusCodes.Status400BadRequest, "Missing Idempotency-Key", ex.Message),
             DomainValidationException ex => (StatusCodes.Status400BadRequest, "Validation Error", ex.Message),
             DbUpdateConcurrencyException => (
@@ -33,13 +35,15 @@ public sealed class GlobalExceptionHandler(ILogger<GlobalExceptionHandler> logge
 
         if (statusCode >= 500)
         {
-            logger.LogError(exception, "Unhandled exception while processing {Method} {Path}",
-                httpContext.Request.Method, httpContext.Request.Path);
+            logger.LogError(exception,
+                "Unhandled exception while processing {Method} {Path} (CorrelationId: {CorrelationId})",
+                httpContext.Request.Method, httpContext.Request.Path, httpContext.TraceIdentifier);
         }
         else
         {
-            logger.LogWarning("Request failed with {StatusCode} ({Title}): {Detail}",
-                statusCode, title, detail);
+            logger.LogWarning(
+                "Request failed with {StatusCode} ({Title}) for CorrelationId {CorrelationId}: {Detail}",
+                statusCode, title, httpContext.TraceIdentifier, detail);
         }
 
         var problemDetails = new ProblemDetails
@@ -49,6 +53,7 @@ public sealed class GlobalExceptionHandler(ILogger<GlobalExceptionHandler> logge
             Detail = detail,
             Instance = httpContext.Request.Path
         };
+        problemDetails.Extensions["correlationId"] = httpContext.TraceIdentifier;
 
         httpContext.Response.StatusCode = statusCode;
         await httpContext.Response.WriteAsJsonAsync(problemDetails, cancellationToken);
