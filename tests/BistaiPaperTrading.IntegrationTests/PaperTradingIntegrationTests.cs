@@ -367,6 +367,218 @@ public sealed class PaperTradingIntegrationTests(IntegrationTestWebAppFactory fa
         Assert.Equal("Healthy", pgCheck.GetProperty("status").GetString());
     }
 
+    [Fact]
+    public async Task CorrelationId_ShouldEchoProvidedHeader_AndGenerateWhenMissing()
+    {
+        var customCorrelationId = $"bistai-corr-{Guid.NewGuid()}";
+        var req = new HttpRequestMessage(HttpMethod.Get, "/health");
+        req.Headers.Add("X-Correlation-Id", customCorrelationId);
+
+        var echoedResp = await _client.SendAsync(req);
+        Assert.Equal(HttpStatusCode.OK, echoedResp.StatusCode);
+        Assert.True(echoedResp.Headers.TryGetValues("X-Correlation-Id", out var echoedValues));
+        Assert.Equal(customCorrelationId, Assert.Single(echoedValues));
+
+        // Missing header generates a GUID and propagates into ProblemDetails on errors
+        var errResp = await _client.GetAsync($"/api/accounts/{Guid.NewGuid()}");
+        Assert.Equal(HttpStatusCode.NotFound, errResp.StatusCode);
+        Assert.True(errResp.Headers.TryGetValues("X-Correlation-Id", out var generatedValues));
+        var generatedId = Assert.Single(generatedValues);
+        Assert.True(Guid.TryParse(generatedId, out _));
+
+        using var json = JsonDocument.Parse(await errResp.Content.ReadAsStringAsync());
+        Assert.Equal(generatedId, json.RootElement.GetProperty("correlationId").GetString());
+    }
+
+    [Fact]
+    public async Task PortfolioSummary_WithoutPricesQuery_ShouldUseMarketPriceProvider_AndAllowOverride()
+    {
+        var account = await CreateAccountAsync(10_000m);
+        var originalPrices = await _client.GetFromJsonAsync<List<MarketPriceResponse>>("/api/market/prices");
+        var originalTuprs = originalPrices!.First(p => p.Symbol == "TUPRS").Price;
+
+        try
+        {
+            // Buy 10 TUPRS @ 150.00 = 1,500.00 TRY
+            Assert.Equal(HttpStatusCode.OK, (await SendBuyAsync(account.Id, "TUPRS", 10m, 150m, $"tuprs-buy-{Guid.NewGuid()}")).StatusCode);
+
+            // Set market provider price to 175.00 -> Unrealized P&L = (175 - 150) * 10 = +250
+            await SetMarketPriceAsync("TUPRS", 175m);
+
+            var autoPortfolio = await _client.GetFromJsonAsync<PortfolioSummaryResponse>($"/api/accounts/{account.Id}/portfolio");
+            Assert.NotNull(autoPortfolio);
+            var autoPos = Assert.Single(autoPortfolio!.Positions);
+            Assert.Equal("MarketProvider", autoPos.PriceSource);
+            Assert.Equal(175m, autoPos.MarketPrice);
+            Assert.Equal(250m, autoPortfolio.TotalUnrealizedPnl);
+
+            // Explicit ?prices= query overrides IMarketPriceProvider
+            var overridePortfolio = await _client.GetFromJsonAsync<PortfolioSummaryResponse>(
+                $"/api/accounts/{account.Id}/portfolio?prices=TUPRS:180");
+            var overridePos = Assert.Single(overridePortfolio!.Positions);
+            Assert.Equal("Provided", overridePos.PriceSource);
+            Assert.Equal(180m, overridePos.MarketPrice);
+            Assert.Equal(300m, overridePortfolio.TotalUnrealizedPnl);
+        }
+        finally
+        {
+            await SetMarketPriceAsync("TUPRS", originalTuprs);
+        }
+    }
+
+    [Fact]
+    public async Task LimitOrder_Lifecycle_BuyAndSellMatch_ShouldExecuteThroughDoubleEntryLedger()
+    {
+        var account = await CreateAccountAsync(10_000m);
+        var originalPrices = await _client.GetFromJsonAsync<List<MarketPriceResponse>>("/api/market/prices");
+        var originalEregl = originalPrices!.First(p => p.Symbol == "EREGL").Price;
+
+        try
+        {
+            await SetMarketPriceAsync("EREGL", 52m);
+
+            // Place idempotent BUY limit order for 10 EREGL @ max 48.00 TRY
+            var buyIdemKey = $"lim-buy-{Guid.NewGuid()}";
+            var createBuyResp = await SendLimitOrderAsync(account.Id, "EREGL", "Buy", 10m, 48m, buyIdemKey);
+            Assert.Equal(HttpStatusCode.Created, createBuyResp.StatusCode);
+            var createdBuy = (await createBuyResp.Content.ReadFromJsonAsync<LimitOrderResponse>())!;
+            Assert.Equal("Pending", createdBuy.Status);
+
+            // Idempotent retry returns same LimitOrder Id
+            var retryBuyResp = await SendLimitOrderAsync(account.Id, "EREGL", "Buy", 10m, 48m, buyIdemKey);
+            Assert.Equal(HttpStatusCode.Created, retryBuyResp.StatusCode);
+            var retriedBuy = (await retryBuyResp.Content.ReadFromJsonAsync<LimitOrderResponse>())!;
+            Assert.Equal(createdBuy.Id, retriedBuy.Id);
+
+            // At 52.00 (> 48.00), BUY limit order must NOT trigger
+            var noMatchResp = await _client.PostAsync($"/api/orders/limit/match?accountId={account.Id}", null);
+            Assert.Equal(HttpStatusCode.OK, noMatchResp.StatusCode);
+            var noMatch = (await noMatchResp.Content.ReadFromJsonAsync<MatchLimitOrdersResponse>())!;
+            Assert.Equal(0, noMatch.FilledCount);
+
+            // Market drops to 47.50 <= 48.00 -> BUY fills @ 47.50 (475.00 TRY)
+            await SetMarketPriceAsync("EREGL", 47.50m);
+            var buyMatchResp = await _client.PostAsync($"/api/orders/limit/match?accountId={account.Id}", null);
+            Assert.Equal(HttpStatusCode.OK, buyMatchResp.StatusCode);
+            var buyMatch = (await buyMatchResp.Content.ReadFromJsonAsync<MatchLimitOrdersResponse>())!;
+            Assert.Equal(1, buyMatch.FilledCount);
+            var buyFill = Assert.Single(buyMatch.Results, r => r.OrderId == createdBuy.Id);
+            Assert.Equal("Filled", buyFill.Outcome);
+            Assert.NotNull(buyFill.TransactionId);
+
+            // Place SELL limit order for 4 EREGL @ min 55.00 TRY
+            var createSellResp = await SendLimitOrderAsync(account.Id, "EREGL", "Sell", 4m, 55m, $"lim-sell-{Guid.NewGuid()}");
+            Assert.Equal(HttpStatusCode.Created, createSellResp.StatusCode);
+            var createdSell = (await createSellResp.Content.ReadFromJsonAsync<LimitOrderResponse>())!;
+
+            // Market rises to 56.00 >= 55.00 -> SELL fills @ 56.00 (224.00 TRY, RealizedPnl = (56.00 - 47.50) * 4 = 34.00)
+            await SetMarketPriceAsync("EREGL", 56m);
+            var sellMatchResp = await _client.PostAsync($"/api/orders/limit/match?accountId={account.Id}", null);
+            Assert.Equal(HttpStatusCode.OK, sellMatchResp.StatusCode);
+            var sellMatch = (await sellMatchResp.Content.ReadFromJsonAsync<MatchLimitOrdersResponse>())!;
+            Assert.Equal(1, sellMatch.FilledCount);
+
+            // Verify account cash (10,000 - 475 + 224 = 9,749), position (6 EREGL), and filled orders list
+            var refreshed = await _client.GetFromJsonAsync<AccountResponse>($"/api/accounts/{account.Id}");
+            Assert.Equal(9_749m, refreshed!.CashBalance);
+            var pos = Assert.Single(refreshed.Positions);
+            Assert.Equal(6m, pos.Quantity);
+            Assert.Equal(34m, pos.RealizedPnl);
+
+            var filledOrders = await _client.GetFromJsonAsync<List<LimitOrderResponse>>(
+                $"/api/accounts/{account.Id}/orders/limit?status=Filled");
+            Assert.Equal(2, filledOrders!.Count);
+            Assert.Contains(filledOrders, o => o.Id == createdBuy.Id && o.ExecutionPrice == 47.50m);
+            Assert.Contains(filledOrders, o => o.Id == createdSell.Id && o.ExecutionPrice == 56m);
+        }
+        finally
+        {
+            await SetMarketPriceAsync("EREGL", originalEregl);
+        }
+    }
+
+    [Fact]
+    public async Task LimitOrder_CancelPending_ShouldSucceed_AndRejectInvalidOrForeignCancel()
+    {
+        var account = await CreateAccountAsync(5_000m);
+        var createResp = await SendLimitOrderAsync(account.Id, "AKBNK", "Buy", 10m, 55m, $"lim-cancel-{Guid.NewGuid()}");
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        var order = (await createResp.Content.ReadFromJsonAsync<LimitOrderResponse>())!;
+
+        // Foreign owner cannot cancel -> 403 Forbidden
+        using var trader2Client = factory.CreateAuthenticatedClient(IntegrationTestWebAppFactory.SecondaryApiKey);
+        var foreignCancel = await trader2Client.DeleteAsync($"/api/orders/limit/{order.Id}");
+        Assert.Equal(HttpStatusCode.Forbidden, foreignCancel.StatusCode);
+
+        // Owner cancels -> 200 OK
+        var cancelResp = await _client.DeleteAsync($"/api/orders/limit/{order.Id}");
+        Assert.Equal(HttpStatusCode.OK, cancelResp.StatusCode);
+        var cancelled = (await cancelResp.Content.ReadFromJsonAsync<LimitOrderResponse>())!;
+        Assert.Equal("Cancelled", cancelled.Status);
+        Assert.NotNull(cancelled.CancelledAt);
+
+        // Re-cancelling an already cancelled order -> 409 Conflict
+        var secondCancel = await _client.DeleteAsync($"/api/orders/limit/{order.Id}");
+        Assert.Equal(HttpStatusCode.Conflict, secondCancel.StatusCode);
+    }
+
+    [Fact]
+    public async Task LimitOrder_MatchWithInsufficientFunds_ShouldKeepOrderPending_AndRecordFailureReason()
+    {
+        var account = await CreateAccountAsync(500m);
+        var originalPrices = await _client.GetFromJsonAsync<List<MarketPriceResponse>>("/api/market/prices");
+        var originalGaran = originalPrices!.First(p => p.Symbol == "GARAN").Price;
+
+        try
+        {
+            // Order requires 1,000 TRY at 100 TRY/share, but account only has 500 TRY
+            var createResp = await SendLimitOrderAsync(account.Id, "GARAN", "Buy", 10m, 120m, $"lim-insuff-{Guid.NewGuid()}");
+            Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+            var order = (await createResp.Content.ReadFromJsonAsync<LimitOrderResponse>())!;
+
+            await SetMarketPriceAsync("GARAN", 100m);
+            var matchResp = await _client.PostAsync($"/api/orders/limit/match?accountId={account.Id}", null);
+            Assert.Equal(HttpStatusCode.OK, matchResp.StatusCode);
+            var match = (await matchResp.Content.ReadFromJsonAsync<MatchLimitOrdersResponse>())!;
+            Assert.Equal(0, match.FilledCount);
+            Assert.Equal(1, match.SkippedCount);
+
+            var orders = await _client.GetFromJsonAsync<List<LimitOrderResponse>>(
+                $"/api/accounts/{account.Id}/orders/limit?status=Pending");
+            var stillPending = Assert.Single(orders!);
+            Assert.Equal(order.Id, stillPending.Id);
+            Assert.Equal("Pending", stillPending.Status);
+            Assert.Contains("Insufficient TRY balance", stillPending.FailureReason);
+        }
+        finally
+        {
+            await SetMarketPriceAsync("GARAN", originalGaran);
+        }
+    }
+
+    private Task<HttpResponseMessage> SendLimitOrderAsync(
+        Guid accountId,
+        string symbol,
+        string side,
+        decimal quantity,
+        decimal limitPrice,
+        string idempotencyKey,
+        HttpClient? client = null)
+    {
+        var req = new HttpRequestMessage(HttpMethod.Post, "/api/orders/limit")
+        {
+            Content = JsonContent.Create(new CreateLimitOrderRequest(accountId, symbol, side, quantity, limitPrice))
+        };
+        req.Headers.Add("Idempotency-Key", idempotencyKey);
+        return (client ?? _client).SendAsync(req);
+    }
+
+    private async Task SetMarketPriceAsync(string symbol, decimal price)
+    {
+        var resp = await _client.PostAsJsonAsync("/api/market/prices", new UpdateMarketPriceRequest(symbol, price));
+        resp.EnsureSuccessStatusCode();
+    }
+
     private Task<HttpResponseMessage> SendBuyAsync(
         Guid accountId,
         string symbol,
