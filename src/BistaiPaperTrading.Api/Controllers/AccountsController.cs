@@ -11,7 +11,9 @@ namespace BistaiPaperTrading.Api.Controllers;
 [Authorize]
 [EnableRateLimiting("api")]
 [Route("api/accounts")]
-public sealed class AccountsController(AccountService accountService) : ControllerBase
+public sealed class AccountsController(
+    AccountService accountService,
+    LimitOrderService limitOrderService) : ControllerBase
 {
     /// <summary>
     /// Creates a new virtual TRY paper trading account owned by the authenticated caller.
@@ -98,6 +100,25 @@ public sealed class AccountsController(AccountService accountService) : Controll
         CancellationToken cancellationToken)
     {
         var result = await accountService.GetLedgerAsync(accountId, User.GetOwnerId(), query, cancellationToken);
+        return Ok(result);
+    }
+
+    /// <summary>
+    /// Lists pending, filled, and cancelled limit orders for an account.
+    /// </summary>
+    [HttpGet("{accountId:guid}/orders/limit")]
+    [ProducesResponseType(typeof(IReadOnlyList<LimitOrderResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<IReadOnlyList<LimitOrderResponse>>> GetLimitOrders(
+        [FromRoute] Guid accountId,
+        [FromQuery] string? status,
+        CancellationToken cancellationToken)
+    {
+        var result = await limitOrderService.GetAccountLimitOrdersAsync(
+            accountId, User.GetOwnerId(), status, cancellationToken);
         return Ok(result);
     }
 }

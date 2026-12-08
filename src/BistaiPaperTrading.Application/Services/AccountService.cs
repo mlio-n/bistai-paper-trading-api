@@ -10,7 +10,10 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BistaiPaperTrading.Application.Services;
 
-public sealed class AccountService(IAppDbContext db, IdempotencyExecutor idempotency)
+public sealed class AccountService(
+    IAppDbContext db,
+    IdempotencyExecutor idempotency,
+    IMarketPriceProvider priceProvider)
 {
     public async Task<AccountResponse> CreateAccountAsync(
         CreateAccountRequest request,
@@ -196,34 +199,47 @@ public sealed class AccountService(IAppDbContext db, IdempotencyExecutor idempot
 
         var totalRealizedPnl = account.Positions.Sum(p => p.RealizedPnl);
 
-        var openPositions = account.Positions
-            .Where(p => p.Quantity > 0)
-            .OrderBy(p => p.Symbol)
-            .Select(p =>
-            {
-                var hasOverride = priceOverrides.TryGetValue(p.Symbol, out var providedPrice);
-                var marketPrice = hasOverride ? providedPrice : p.AverageCost;
-                var priceSource = hasOverride ? "Provided" : "AverageCost";
-                var costBasis = decimal.Round(p.Quantity * p.AverageCost, 4, MidpointRounding.AwayFromZero);
-                var marketValue = decimal.Round(p.Quantity * marketPrice, 4, MidpointRounding.AwayFromZero);
-                var unrealizedPnl = marketValue - costBasis;
-                var unrealizedPnlPercent = costBasis > 0m
-                    ? decimal.Round((unrealizedPnl / costBasis) * 100m, 4, MidpointRounding.AwayFromZero)
-                    : 0m;
+        var openPositions = new List<PortfolioPositionDto>();
+        foreach (var p in account.Positions.Where(p => p.Quantity > 0).OrderBy(p => p.Symbol))
+        {
+            decimal marketPrice;
+            string priceSource;
 
-                return new PortfolioPositionDto(
-                    p.Symbol,
-                    p.Quantity,
-                    p.AverageCost,
-                    marketPrice,
-                    priceSource,
-                    costBasis,
-                    marketValue,
-                    unrealizedPnl,
-                    unrealizedPnlPercent,
-                    p.RealizedPnl);
-            })
-            .ToList();
+            if (priceOverrides.TryGetValue(p.Symbol, out var providedPrice))
+            {
+                marketPrice = providedPrice;
+                priceSource = "Provided";
+            }
+            else if (await priceProvider.GetLatestPriceAsync(p.Symbol, cancellationToken) is { } providerPrice)
+            {
+                marketPrice = decimal.Round(providerPrice, 4, MidpointRounding.AwayFromZero);
+                priceSource = "MarketProvider";
+            }
+            else
+            {
+                marketPrice = p.AverageCost;
+                priceSource = "AverageCost";
+            }
+
+            var costBasis = decimal.Round(p.Quantity * p.AverageCost, 4, MidpointRounding.AwayFromZero);
+            var marketValue = decimal.Round(p.Quantity * marketPrice, 4, MidpointRounding.AwayFromZero);
+            var unrealizedPnl = marketValue - costBasis;
+            var unrealizedPnlPercent = costBasis > 0m
+                ? decimal.Round((unrealizedPnl / costBasis) * 100m, 4, MidpointRounding.AwayFromZero)
+                : 0m;
+
+            openPositions.Add(new PortfolioPositionDto(
+                p.Symbol,
+                p.Quantity,
+                p.AverageCost,
+                marketPrice,
+                priceSource,
+                costBasis,
+                marketValue,
+                unrealizedPnl,
+                unrealizedPnlPercent,
+                p.RealizedPnl));
+        }
 
         var totalInvestedCost = openPositions.Sum(p => p.CostBasis);
         var totalMarketValue = openPositions.Sum(p => p.MarketValue);

@@ -102,3 +102,45 @@ public sealed record PortfolioSummaryResponse(
     decimal TotalUnrealizedPnlPercent,
     IReadOnlyList<PortfolioPositionDto> Positions
 );
+
+public sealed record MarketPriceResponse(
+    string Symbol,
+    decimal Price,
+    string Currency,
+    DateTimeOffset UpdatedAt
+);
+
+public sealed record LimitOrderResponse(
+    Guid Id,
+    Guid AccountId,
+    string Symbol,
+    string Side,
+    decimal Quantity,
+    decimal LimitPrice,
+    string Status,
+    decimal? ExecutionPrice,
+    Guid? FilledTransactionId,
+    string? FailureReason,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset? FilledAt,
+    DateTimeOffset? CancelledAt
+);
+
+public sealed record LimitOrderMatchResultDto(
+    Guid OrderId,
+    Guid AccountId,
+    string Symbol,
+    string Side,
+    decimal LimitPrice,
+    decimal? MarketPrice,
+    string Outcome,
+    Guid? TransactionId,
+    string? Detail
+);
+
+public sealed record MatchLimitOrdersResponse(
+    int EvaluatedCount,
+    int FilledCount,
+    int SkippedCount,
+    IReadOnlyList<LimitOrderMatchResultDto> Results
+);

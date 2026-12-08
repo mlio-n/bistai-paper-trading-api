@@ -55,3 +55,28 @@ public sealed class LedgerQueryParameters
     public DateTimeOffset? From { get; set; }
     public DateTimeOffset? To { get; set; }
 }
+
+public sealed record UpdateMarketPriceRequest(
+    [Required, StringLength(12, MinimumLength = 2), RegularExpression("^[A-Za-z0-9.]+$", ErrorMessage = "Symbol must be alphanumeric (e.g., THYAO, ASELS).")]
+    string Symbol,
+
+    [Range(typeof(decimal), "0.0001", "100000000", ParseLimitsInInvariantCulture = true)]
+    decimal Price
+);
+
+public sealed record CreateLimitOrderRequest(
+    [Required]
+    Guid AccountId,
+
+    [Required, StringLength(12, MinimumLength = 2), RegularExpression("^[A-Za-z0-9.]+$", ErrorMessage = "Symbol must be alphanumeric (e.g., THYAO, ASELS).")]
+    string Symbol,
+
+    [Required, StringLength(10, MinimumLength = 3)]
+    string Side,
+
+    [Range(typeof(decimal), "0.0001", "100000000", ParseLimitsInInvariantCulture = true)]
+    decimal Quantity,
+
+    [Range(typeof(decimal), "0.0001", "100000000", ParseLimitsInInvariantCulture = true)]
+    decimal LimitPrice
+);

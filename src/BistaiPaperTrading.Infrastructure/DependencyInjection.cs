@@ -1,5 +1,6 @@
 using BistaiPaperTrading.Application.Common;
 using BistaiPaperTrading.Application.Services;
+using BistaiPaperTrading.Infrastructure.MarketData;
 using BistaiPaperTrading.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -20,10 +21,12 @@ public static class DependencyInjection
             options.UseNpgsql(connectionString, npgsql =>
                 npgsql.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName)));
 
+        services.AddSingleton<IMarketPriceProvider, SimulatedBistPriceProvider>();
         services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddScoped<IdempotencyExecutor>();
         services.AddScoped<AccountService>();
         services.AddScoped<TradingService>();
+        services.AddScoped<LimitOrderService>();
 
         return services;
     }

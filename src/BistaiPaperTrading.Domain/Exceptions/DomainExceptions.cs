@@ -20,3 +20,8 @@ public sealed class IdempotencyConflictException(string message) : DomainExcepti
 
 public sealed class MissingIdempotencyKeyException()
     : DomainException("The 'Idempotency-Key' header is required for this operation.");
+
+public sealed class LimitOrderNotFoundException(Guid orderId)
+    : DomainException($"Limit order '{orderId}' was not found.");
+
+public sealed class InvalidOrderStateException(string message) : DomainException(message);

@@ -11,6 +11,7 @@ public interface IAppDbContext
     DbSet<LedgerTransaction> LedgerTransactions { get; }
     DbSet<LedgerEntry> LedgerEntries { get; }
     DbSet<IdempotencyRecord> IdempotencyRecords { get; }
+    DbSet<LimitOrder> LimitOrders { get; }
     DatabaseFacade Database { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);

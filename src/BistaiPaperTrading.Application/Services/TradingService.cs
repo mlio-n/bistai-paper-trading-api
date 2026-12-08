@@ -5,10 +5,14 @@ using BistaiPaperTrading.Domain.Entities;
 using BistaiPaperTrading.Domain.Enums;
 using BistaiPaperTrading.Domain.Exceptions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace BistaiPaperTrading.Application.Services;
 
-public sealed class TradingService(IAppDbContext db, IdempotencyExecutor idempotency)
+public sealed class TradingService(
+    IAppDbContext db,
+    IdempotencyExecutor idempotency,
+    ILogger<TradingService> logger)
 {
     public async Task<OrderResponse> BuyAsync(
         BuyOrderRequest request,
@@ -91,6 +95,10 @@ public sealed class TradingService(IAppDbContext db, IdempotencyExecutor idempot
                     .Where(p => p.AccountId == request.AccountId && p.Symbol == symbol)
                     .Select(p => p.Quantity)
                     .FirstAsync(cancellationToken);
+
+                logger.LogInformation(
+                    "Executed BUY order {TransactionId} for AccountId {AccountId}: {Quantity} {Symbol} @ {PricePerShare} TRY (Total: {TotalAmount})",
+                    ledgerTx.Id, request.AccountId, quantity, symbol, pricePerShare, totalAmount);
 
                 return new OrderResponse(
                     ledgerTx.Id,
@@ -186,6 +194,10 @@ public sealed class TradingService(IAppDbContext db, IdempotencyExecutor idempot
                     .Where(p => p.AccountId == request.AccountId && p.Symbol == symbol)
                     .Select(p => p.Quantity)
                     .FirstAsync(cancellationToken);
+
+                logger.LogInformation(
+                    "Executed SELL order {TransactionId} for AccountId {AccountId}: {Quantity} {Symbol} @ {PricePerShare} TRY (Total: {TotalAmount}, RealizedPnl: {RealizedPnl})",
+                    ledgerTx.Id, request.AccountId, quantity, symbol, pricePerShare, totalAmount, realizedPnl.Value);
 
                 return new OrderResponse(
                     ledgerTx.Id,
